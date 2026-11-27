@@ -19,6 +19,7 @@ struct AIAssistantPanel: View {
     @State private var result: String = ""
     @State private var isGenerating = false
     @State private var errorMessage: String?
+    @State private var showFullscreenResult = false
 
     private var currentTemplate: PromptTemplate? {
         aiStore.templates.first { $0.id == selectedTemplateID } ?? aiStore.templates.first
@@ -114,10 +115,17 @@ struct AIAssistantPanel: View {
                             NSPasteboard.general.clearContents()
                             NSPasteboard.general.setString(result, forType: .string)
                         }.font(.caption)
+                        Button {
+                            showFullscreenResult = true
+                        } label: {
+                            Label("全屏查看", systemImage: "arrow.up.left.and.arrow.down.right")
+                                .font(.caption)
+                        }
+                        .help("在独立大窗口中查看和编辑生成结果")
                     }
-                    TextEditor(text: .constant(result))
+                    TextEditor(text: $result)
                         .font(.system(size: 13))
-                        .frame(minHeight: 120)
+                        .frame(minHeight: 120, maxHeight: 220)
                         .padding(4)
                         .background(RoundedRectangle(cornerRadius: 6).fill(Color(nsColor: .controlBackgroundColor)))
 
@@ -132,10 +140,17 @@ struct AIAssistantPanel: View {
         }
         .padding(16)
         .frame(width: 440)
+        .sheet(isPresented: $showFullscreenResult) {
+            FullscreenResultView(
+                result: $result,
+                onApply: { mode in onApply(result, mode); onClose() }
+            )
+        }
     }
 
     private func generate() {
         guard let template = currentTemplate else { return }
+
         isGenerating = true
         errorMessage = nil
         result = ""
@@ -153,5 +168,54 @@ struct AIAssistantPanel: View {
                 errorMessage = error.localizedDescription
             }
         }
+    }
+}
+
+/// 全屏结果查看/编辑窗口
+private struct FullscreenResultView: View {
+    @Binding var result: String
+    let onApply: (AIAssistantPanel.ApplyMode) -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    private var charCount: Int { result.count }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Label("生成结果", systemImage: "sparkles")
+                    .font(.headline)
+                Text("\(charCount) 字").font(.caption).foregroundColor(.secondary)
+                Spacer()
+                Button("复制") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(result, forType: .string)
+                }
+                Button { dismiss() } label: {
+                    Image(systemName: "xmark.circle.fill").foregroundColor(.secondary)
+                }
+                .buttonStyle(.plain)
+                .help("关闭（Esc）")
+            }
+
+            TextEditor(text: $result)
+                .font(.system(size: 17, design: .serif))
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .padding(8)
+                .background(RoundedRectangle(cornerRadius: 8).fill(Color(nsColor: .textBackgroundColor)))
+                .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.gray.opacity(0.2), lineWidth: 0.5))
+
+            HStack {
+                Text("可直接编辑上方文本，再应用到正文").font(.caption).foregroundColor(.secondary)
+                Spacer()
+                Button("替换选中") { onApply(.replaceSelection) }
+                Button("插入到光标") { onApply(.insert) }
+                Button("替换整章") { onApply(.replaceChapter) }
+            }
+            .buttonStyle(.bordered)
+        }
+        .padding(20)
+        .frame(minWidth: 820, idealWidth: 1280, maxWidth: .infinity,
+               minHeight: 600, idealHeight: 860, maxHeight: .infinity)
+        .onExitCommand { dismiss() }
     }
 }
