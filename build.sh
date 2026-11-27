@@ -27,6 +27,12 @@ cat > 墨稿.app/Contents/Info.plist <<'EOF'
     <key>LSMinimumSystemVersion</key><string>13.0</string>
     <key>NSHighResolutionCapable</key><true/>
     <key>LSUIElement</key><false/>
+    <!-- 允许连接局域网自建 AI 服务（HTTP 明文端点） -->
+    <key>NSAppTransportSecurity</key>
+    <dict>
+        <key>NSAllowsArbitraryLoads</key><true/>
+    </dict>
+    <key>NSLocalNetworkUsageDescription</key><string>用于连接局域网内的自建 AI 服务（如本地大模型服务）。</string>
 </dict>
 </plist>
 EOF
