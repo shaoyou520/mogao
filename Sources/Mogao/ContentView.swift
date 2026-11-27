@@ -65,6 +65,7 @@ struct ContentView: View {
                 workspace
             }
         }
+        .themeSurface()
         .onAppear(perform: restoreSelection)
         .onChange(of: selectedNovelID) { _, _ in persistSelection() }
         .onChange(of: selectedChapterID) { _, _ in persistSelection() }

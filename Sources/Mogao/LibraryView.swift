@@ -73,6 +73,7 @@ struct LibraryView: View {
             }
         }
         .frame(minWidth: 760, minHeight: 520)
+        .themeSurface()
         .sheet(isPresented: $showNewNovel) {
             NewNovelSheet { novel in open(novel) }
                 .environmentObject(store)

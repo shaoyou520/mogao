@@ -305,6 +305,8 @@ struct WritingEditorView: View {
     @Binding var selectedChapterID: UUID?
     @AppStorage("editorFontSize") private var fontSize = 18
     @AppStorage("focusMode") private var focusMode = false
+    @AppStorage("paperTheme") private var paperTheme = 0
+    @AppStorage("appearance") private var appearance = 0
 
     @State private var showAI = false
     @State private var aiSelection: (range: NSRange, text: String)? = nil
@@ -370,6 +372,8 @@ struct WritingEditorView: View {
                     .padding(.horizontal, 24)
                     .padding(.vertical, 8)
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(PaperTheme(rawValue: paperTheme)?.color(isDark: isDarkAppearance(appearance)) ?? Color.white)
             } else {
                 VStack(spacing: 12) {
                     Image(systemName: "doc.text").font(.system(size: 40)).foregroundColor(.secondary.opacity(0.5))

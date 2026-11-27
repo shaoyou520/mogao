@@ -4,6 +4,7 @@ struct SettingsView: View {
     @AppStorage("appearance") private var appearance = 0
     @AppStorage("editorFontSize") private var fontSize: Double = 18
     @AppStorage("focusMode") private var focusMode = false
+    @AppStorage("paperTheme") private var paperTheme = 0
 
     var body: some View {
         TabView {
@@ -17,13 +18,65 @@ struct SettingsView: View {
 
     private var generalSettings: some View {
         Form {
-            Section("外观") {
-                Picker("主题", selection: $appearance) {
-                    Text("跟随系统").tag(0)
-                    Text("浅色").tag(1)
-                    Text("深色").tag(2)
+            Section("外观主题") {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 84), spacing: 12)], spacing: 14) {
+                    ForEach(AppTheme.allCases) { theme in
+                        Button {
+                            appearance = theme.rawValue
+                        } label: {
+                            VStack(spacing: 6) {
+                                ZStack {
+                                    LinearGradient(colors: theme.swatches, startPoint: .topLeading, endPoint: .bottomTrailing)
+                                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                                    if appearance == theme.rawValue {
+                                        RoundedRectangle(cornerRadius: 8)
+                                            .stroke(Color.accentColor, lineWidth: 2.5)
+                                    }
+                                    if appearance == theme.rawValue {
+                                        Image(systemName: "checkmark.circle.fill")
+                                            .foregroundColor(.white).font(.caption)
+                                            .shadow(radius: 2)
+                                    }
+                                }
+                                .frame(height: 46)
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 8).stroke(Color.secondary.opacity(0.2), lineWidth: 0.5)
+                                )
+                                Text(theme.name)
+                                    .font(.caption)
+                                    .foregroundColor(appearance == theme.rawValue ? .accentColor : .primary)
+                            }
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.vertical, 6)
+            }
+
+            Section("稿纸背景") {
+                Picker("背景", selection: $paperTheme) {
+                    ForEach(PaperTheme.allCases) { paper in
+                        Text(paper.name).tag(paper.rawValue)
+                    }
                 }
                 .pickerStyle(.segmented)
+                HStack(spacing: 16) {
+                    ForEach(PaperTheme.allCases) { paper in
+                        VStack(spacing: 4) {
+                            RoundedRectangle(cornerRadius: 5)
+                                .fill(paper.color(isDark: isDarkAppearance(appearance)))
+                                .frame(width: 44, height: 30)
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 5)
+                                        .stroke(paperTheme == paper.rawValue ? Color.accentColor : Color.secondary.opacity(0.3),
+                                                lineWidth: paperTheme == paper.rawValue ? 2 : 0.5)
+                                )
+                            Text(paper.name).font(.caption2).foregroundColor(.secondary)
+                        }
+                    }
+                }
+                .padding(.vertical, 4)
+                Text("稿纸背景仅作用于写作编辑区。").font(.caption2).foregroundColor(.secondary)
             }
 
             Section("编辑器") {

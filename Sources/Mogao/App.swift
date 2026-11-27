@@ -65,13 +65,7 @@ struct MogaoApp: App {
     }
 
     private func applyAppearance(_ value: Int) {
-        DispatchQueue.main.async {
-            switch value {
-            case 1: NSApp.appearance = NSAppearance(named: .aqua)
-            case 2: NSApp.appearance = NSAppearance(named: .darkAqua)
-            default: NSApp.appearance = nil
-            }
-        }
+        AppTheme.apply(AppTheme(rawValue: value) ?? .system)
     }
 }
 
