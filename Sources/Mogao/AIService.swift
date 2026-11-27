@@ -13,13 +13,24 @@ enum AIService {
         let model: String
         let messages: [Message]
         let temperature: Double
-        let stream: Bool = false
+        let stream: Bool
     }
 
     struct ChatResponse: Decodable {
         let choices: [Choice]
         struct Choice: Decodable {
             let message: Message
+        }
+    }
+
+    /// SSE 流式返回块（OpenAI / vLLM 兼容）
+    struct StreamResponse: Decodable {
+        let choices: [StreamChoice]
+        struct StreamChoice: Decodable {
+            let delta: Delta
+            struct Delta: Decodable {
+                let content: String?
+            }
         }
     }
 
@@ -56,31 +67,11 @@ enum AIService {
     ) async throws -> String {
         guard config.isConfigured else { throw AIError.notConfigured }
 
-        // 候选端点：优先用户所填路径；若 Base URL 未含 /v1，再回退尝试 /v1/chat/completions
-        // （很多兼容服务如 vLLM / 本地中转都要求 /v1 前缀，而 Claude Code 会自动补，用户常漏填）
-        let base = config.trimmedBaseURL
-        var endpoints = [base + "/chat/completions"]
-        if !base.hasSuffix("/v1") {
-            endpoints.append(base + "/v1/chat/completions")
-        }
-
-        var request = URLRequest(url: URL(string: endpoints[0])!)
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        if !config.apiKey.trimmingCharacters(in: .whitespaces).isEmpty {
-            request.setValue("Bearer \(config.apiKey.trimmingCharacters(in: .whitespaces))", forHTTPHeaderField: "Authorization")
-        }
-        request.timeoutInterval = config.timeout
-
-        let body = ChatRequest(
-            model: config.model.trimmingCharacters(in: .whitespaces),
-            messages: [
-                Message(role: "system", content: systemPrompt),
-                Message(role: "user", content: userPrompt)
-            ],
-            temperature: config.temperature
+        let endpoints = Self.candidateEndpoints(base: config.trimmedBaseURL)
+        let request = Self.baseRequest(config: config)
+        let bodyData = try Self.encodeBody(
+            config: config, systemPrompt: systemPrompt, userPrompt: userPrompt, stream: false
         )
-        let bodyData = try JSONEncoder().encode(body)
 
         var finalData: Data?
         var finalStatus = 0
@@ -124,6 +115,119 @@ enum AIService {
             throw AIError.noContent
         }
         return text
+    }
+
+    // MARK: - 流式输出（SSE）
+
+    /// 流式聊天补全：逐块回调增量文本，返回完整文本。
+    /// - Parameter onChunk: 每收到一段文本就调用一次（主线程）。
+    static func streamComplete(
+        config: AIConfig,
+        systemPrompt: String,
+        userPrompt: String,
+        onChunk: @escaping (String) -> Void
+    ) async throws -> String {
+        guard config.isConfigured else { throw AIError.notConfigured }
+
+        let endpoints = Self.candidateEndpoints(base: config.trimmedBaseURL)
+        var request = Self.baseRequest(config: config)
+        request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+        let bodyData = try Self.encodeBody(
+            config: config, systemPrompt: systemPrompt, userPrompt: userPrompt, stream: true
+        )
+
+        var fullText = ""
+        var lastStatus = 0
+        var lastErrorData: Data?
+
+        for endpoint in endpoints {
+            guard let url = URL(string: endpoint) else { continue }
+            var req = request
+            req.url = url
+            req.httpBody = bodyData
+
+            do {
+                let (bytes, response) = try await URLSession.shared.bytes(for: req)
+                guard let http = response as? HTTPURLResponse else {
+                    throw AIError.network("无效响应")
+                }
+                // 404 尝试下一个候选端点
+                if http.statusCode == 404 && endpoint != endpoints.last {
+                    for try await _ in bytes { }  // 排空连接
+                    continue
+                }
+                if !(200...299).contains(http.statusCode) {
+                    var err = Data()
+                    for try await byte in bytes { err.append(byte) }
+                    lastStatus = http.statusCode
+                    lastErrorData = err
+                    break
+                }
+
+                fullText = ""
+                let decoder = JSONDecoder()
+                for try await line in bytes.lines {
+                    guard line.hasPrefix("data:") else { continue }
+                    let payload = String(line.dropFirst(5))
+                        .trimmingCharacters(in: .whitespaces)
+                    if payload == "[DONE]" { break }
+                    guard let data = payload.data(using: .utf8),
+                          let chunk = try? decoder.decode(StreamResponse.self, from: data),
+                          let delta = chunk.choices.first?.delta.content,
+                          !delta.isEmpty else { continue }
+                    fullText += delta
+                    await MainActor.run { onChunk(delta) }
+                }
+                break
+            } catch let err as AIError {
+                throw err
+            } catch {
+                throw AIError.network(Self.describeNetworkError(error, endpoint: endpoint))
+            }
+        }
+
+        if let data = lastErrorData {
+            let msg = (try? JSONDecoder().decode(APIError.self, from: data))?.error?.message
+                ?? String(data: data, encoding: .utf8) ?? "未知错误"
+            throw AIError.http(lastStatus, String(msg.prefix(300)))
+        }
+        guard !fullText.isEmpty else { throw AIError.noContent }
+        return fullText
+    }
+
+    // MARK: - 共用辅助
+
+    /// 候选端点：优先用户所填路径；若未含 /v1 再回退 /v1/chat/completions
+    private static func candidateEndpoints(base: String) -> [String] {
+        var endpoints = [base + "/chat/completions"]
+        if !base.hasSuffix("/v1") { endpoints.append(base + "/v1/chat/completions") }
+        return endpoints
+    }
+
+    private static func baseRequest(config: AIConfig) -> URLRequest {
+        var request = URLRequest(url: URL(string: config.trimmedBaseURL)!)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        if !config.apiKey.trimmingCharacters(in: .whitespaces).isEmpty {
+            request.setValue("Bearer \(config.apiKey.trimmingCharacters(in: .whitespaces))", forHTTPHeaderField: "Authorization")
+        }
+        request.timeoutInterval = config.timeout
+        return request
+    }
+
+    private static func encodeBody(
+        config: AIConfig, systemPrompt: String, userPrompt: String, stream: Bool
+    ) throws -> Data {
+        let body = ChatRequest(
+            model: config.model.trimmingCharacters(in: .whitespaces),
+            messages: [
+                Message(role: "system", content: systemPrompt),
+                Message(role: "user", content: userPrompt)
+            ],
+            temperature: config.temperature,
+            stream: stream
+        )
+        return try JSONEncoder().encode(body)
     }
 
     /// 把系统网络错误翻译成可操作的提示

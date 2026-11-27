@@ -162,8 +162,15 @@ struct AIAssistantPanel: View {
         Task { @MainActor in
             defer { isGenerating = false }
             do {
-                result = try await AIService.complete(config: config, systemPrompt: system, userPrompt: user)
-                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                // 流式逐字输出：每收到一段就追加到结果区
+                _ = try await AIService.streamComplete(
+                    config: config,
+                    systemPrompt: system,
+                    userPrompt: user
+                ) { chunk in
+                    result += chunk
+                }
+                result = result.trimmingCharacters(in: .whitespacesAndNewlines)
             } catch {
                 errorMessage = error.localizedDescription
             }
