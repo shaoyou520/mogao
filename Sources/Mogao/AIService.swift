@@ -56,10 +56,15 @@ enum AIService {
     ) async throws -> String {
         guard config.isConfigured else { throw AIError.notConfigured }
 
-        let endpoint = config.trimmedBaseURL + "/chat/completions"
-        guard let url = URL(string: endpoint) else { throw AIError.invalidURL }
+        // 候选端点：优先用户所填路径；若 Base URL 未含 /v1，再回退尝试 /v1/chat/completions
+        // （很多兼容服务如 vLLM / 本地中转都要求 /v1 前缀，而 Claude Code 会自动补，用户常漏填）
+        let base = config.trimmedBaseURL
+        var endpoints = [base + "/chat/completions"]
+        if !base.hasSuffix("/v1") {
+            endpoints.append(base + "/v1/chat/completions")
+        }
 
-        var request = URLRequest(url: url)
+        var request = URLRequest(url: URL(string: endpoints[0])!)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         if !config.apiKey.trimmingCharacters(in: .whitespaces).isEmpty {
@@ -75,24 +80,43 @@ enum AIService {
             ],
             temperature: config.temperature
         )
-        request.httpBody = try JSONEncoder().encode(body)
+        let bodyData = try JSONEncoder().encode(body)
 
-        let data: Data
-        let response: URLResponse
-        do {
-            (data, response) = try await URLSession.shared.data(for: request)
-        } catch {
-            throw AIError.network(Self.describeNetworkError(error, endpoint: endpoint))
+        var finalData: Data?
+        var finalStatus = 0
+
+        for endpoint in endpoints {
+            guard let url = URL(string: endpoint) else { continue }
+            var req = request
+            req.url = url
+            req.httpBody = bodyData
+
+            let data: Data
+            let response: URLResponse
+            do {
+                (data, response) = try await URLSession.shared.data(for: req)
+            } catch {
+                throw AIError.network(Self.describeNetworkError(error, endpoint: endpoint))
+            }
+            guard let http = response as? HTTPURLResponse else {
+                throw AIError.network("无效响应")
+            }
+
+            // 404 说明路径不对，尝试下一个候选端点
+            if http.statusCode == 404 && endpoint != endpoints.last { continue }
+
+            finalData = data
+            finalStatus = http.statusCode
+            break
         }
 
-        guard let http = response as? HTTPURLResponse else {
-            throw AIError.network("无效响应")
+        guard let data = finalData else {
+            throw AIError.http(404, "接口路径不存在。请检查 Base URL 是否应以 /v1 结尾")
         }
-
-        if !(200...299).contains(http.statusCode) {
+        if !(200...299).contains(finalStatus) {
             let msg = (try? JSONDecoder().decode(APIError.self, from: data))?.error?.message
                 ?? String(data: data, encoding: .utf8) ?? "未知错误"
-            throw AIError.http(http.statusCode, String(msg.prefix(300)))
+            throw AIError.http(finalStatus, String(msg.prefix(300)))
         }
 
         let decoded = try JSONDecoder().decode(ChatResponse.self, from: data)
