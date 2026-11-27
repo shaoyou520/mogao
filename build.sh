@@ -42,5 +42,9 @@ if [ -f appicon.icns ]; then
     cp appicon.icns 墨稿.app/Contents/Resources/AppIcon.icns
 fi
 
+# ad-hoc 签名：macOS 15+ 对未签名应用访问局域网会静默拒绝（返回 -1009），
+# 签名后系统才能正确识别应用并弹出「本地网络」授权。
+codesign --force --sign - 墨稿.app 2>/dev/null || echo "警告：ad-hoc 签名失败"
+
 echo "==> 完成: $(pwd)/墨稿.app"
 echo "==> 启动应用: open 墨稿.app"
